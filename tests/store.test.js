@@ -22,4 +22,11 @@ test('createState aceita overrides e não compartilha objetos entre instâncias'
   a.alert.title = 'mudou';
   assert.notStrictEqual(a.alert, b.alert);
   assert.notStrictEqual(a.alert.title, b.alert.title);
+  a.chip.status = 'x'; a.main.stop = true; a.stats.det = 9;
+  assert.notStrictEqual(a.chip, b.chip);
+  assert.notStrictEqual(a.main, b.main);
+  assert.notStrictEqual(a.stats, b.stats);
+  assert.strictEqual(b.chip.status, 'PRONTO');
+  assert.strictEqual(b.main.stop, false);
+  assert.strictEqual(b.stats.det, 0);
 });
