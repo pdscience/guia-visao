@@ -26,6 +26,7 @@ export function createController({ state, refs }){
     state.stats = state.stats || {}; state.stats.vib = state.vibCount;
   };
   state.freeSpeech = Safety.freeSpeech();
+  Vigia.init(LABELS);
 
   // wake lock etc. handled in start
   state.simItems = state.simItems || [];
@@ -260,7 +261,7 @@ export function createController({ state, refs }){
     logEvent('START', mode==='live'?'detecção via câmera':'modo demonstração');
   }
 
-  function stopAll(){
+  function stopAll(opts = {}){
     state.running=false; state.mode='idle';
     state.runningClass = false;
     state.dangerPulse = false;
@@ -276,13 +277,14 @@ export function createController({ state, refs }){
     state.main.stop = false;
     state.main.label = 'INICIAR';
     state.alert = { title:'Detecção pausada', sub:'SEM ANÁLISE', tag:'PARADO', icon:'ok', aria:'Detecção pausada. Sem análise.', outline:'', dim:true };
+    if(opts.alert){ state.alert = Object.assign({}, state.alert, opts.alert); }
     if(state.timer) clearInterval(state.timer);
     state.timer = null;
     if(state.wake){ try{state.wake.release();}catch(e){} state.wake=null; }
     state.lastDets=[]; state.stableKey=''; state.stableCount=0; state.lastPan=0; state.lastTopBbox=null; state.lastTopCls=null; state.lastTopDist=null; state.lastTopTs=0; state.closeness=0; state.noFrameSince=0; state.noFrameWarned=false; state.lastFree=true; state.lastRaw={n:0,top:'nada'}; state.small=null; state.personalHit=null;
     state.readyAnnounced=false; state.lastFrameTs=0; state.lastVideoTime=0; state.lastVideoTimeAt=0;
     state.pendingCmd=null; state.pendingAt=0; state.resumeOnVisible=false;
-    logEvent('STOP','detecção pausada','#FFC53D');
+    if(!opts.silent) logEvent('STOP','detecção pausada','#FFC53D');
   }
 
   function describe(){

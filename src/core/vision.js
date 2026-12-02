@@ -241,7 +241,7 @@ export function createVision(state, refs, speech){
       if(!state.running){ if(state.stream){ state.stream.getTracks().forEach(t=>t.stop()); } state.stream=null; return; }
       state.track = raw(state.stream.getVideoTracks()[0]);
       if(state.track){
-        const perdeu = ()=>onCameraLost('track encerrado');
+        const perdeu = ()=>(state.onCameraLost || (()=>{}))('track encerrado');
         if(typeof state.track.addEventListener === 'function') state.track.addEventListener('ended', perdeu);
         else state.track.onended = perdeu;
       }
@@ -271,7 +271,10 @@ export function createVision(state, refs, speech){
             logEvent('IA','modelo sem cache, fallback simulação','#FF4E3E');
             startSim(); return;
           }
-          state.running=false; state.mode='idle';
+          (state.stopAll || ((o)=>{ state.running=false; state.mode='idle'; }))({
+            silent:true,
+            alert:{ title:'Modelo indisponível', sub:'SEM MODELO', tag:'ERRO', icon:'danger', aria:'Modelo indisponível. A detecção não iniciou.', outline:'', dim:true },
+          });
           setChip('SEM MODELO');
           speech.speak('Não foi possível carregar o modelo de visão. Verifique a internet e tente de novo, ou diga demonstração.', true);
           logEvent('ERRO','falha ao carregar modelo COCO-SSD: '+((loadErr && loadErr.message) || loadErr),'#FF4E3E');
@@ -301,8 +304,11 @@ export function createVision(state, refs, speech){
     }catch(err){
       console.warn(err);
       if(!state.running) return;
-      state.running=false; state.mode='idle';
       const negado = err && err.name === 'NotAllowedError';
+      (state.stopAll || ((o)=>{ state.running=false; state.mode='idle'; }))({
+        silent:true,
+        alert:{ title:'Câmera indisponível', sub:'DETECÇÃO NÃO INICIADA', tag:'ERRO', icon:'danger', aria:'Câmera indisponível. A detecção não iniciou.', outline:'', dim:true },
+      });
       speech.speak(negado ? 'Permissão de câmera negada. A detecção não iniciou. Para simular, diga demonstração.' : 'Não foi possível acessar a câmera. A detecção não iniciou. Para simular, diga demonstração.', true);
       logEvent('ERRO', negado ? 'permissão de câmera negada' : 'acesso à câmera indisponível','#FF4E3E');
     }
@@ -339,7 +345,7 @@ export function createVision(state, refs, speech){
     if(!(cam && cam.readyState >= 2) || !cam.videoWidth){
       if(!state.noFrameSince) state.noFrameSince = now;
       if(now - state.noFrameSince > 3000){
-        if(!state.noFrameWarned){ state.noFrameWarned = true; onCameraLost('no-frame'); }
+        if(!state.noFrameWarned){ state.noFrameWarned = true; (state.onCameraLost || (()=>{}))('no-frame'); }
         return;
       }
       requestAnimationFrame(loopLive); return;
