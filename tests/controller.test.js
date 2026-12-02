@@ -10,10 +10,43 @@ async function setupEnv(opts = {}) {
   globalThis.console = globalThis.console || { log(){}, warn(){}, error(){}, info(){}, debug(){} };
 
   const elements = new Map();
+  const docListeners = {};
+  const tracks = [];
+  let gumCalls = 0;
+  let now = 100000;
+  const rafQueue = [];
   function makeEl(id){ if(!elements.has(id)) elements.set(id, {id, textContent:'', classList:{add(){},remove(){},toggle(){},contains(){return false;}}, style:{setProperty(){},removeProperty(){}}, setAttribute(){}, getAttribute(){return null;}, removeAttribute(){}, addEventListener(){}, dispatch(){}, click(){}, focus(){}, blur(){}, getContext(){return {clearRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},arc(){},arcTo(){},closePath(){},measureText(){return {width:10};},fillText(){},fillRect(){},save(){},restore(){},translate(){},setTransform(){},createLinearGradient(){return {addColorStop(){}};},createRadialGradient(){return {addColorStop(){}};}};}, play:async()=>{}, pause(){}, readyState:2, videoWidth:640, videoHeight:480, currentTime:1, clientWidth:400, clientHeight:800, width:0, height:0, value:'', checked:false, disabled:false, children:[] }); return elements.get(id); }
-  globalThis.document = { body: makeEl('body'), activeElement: null, visibilityState: 'visible', addEventListener(){}, dispatch(){}, querySelector(sel){ if(sel.startsWith('#')) return makeEl(sel.slice(1)); return null; }, querySelectorAll(){return [];}, getElementById(id){ return makeEl(id); }, createElement(tag){ return makeEl(null); } };
+  globalThis.document = {
+    body: makeEl('body'), activeElement: null, visibilityState: 'visible',
+    addEventListener(type, fn){ (docListeners[type] = docListeners[type] || []).push(fn); },
+    dispatch(type){ (docListeners[type] || []).forEach(fn => fn()); },
+    querySelector(sel){ if(sel.startsWith('#')) return makeEl(sel.slice(1)); return null; },
+    querySelectorAll(){ return []; },
+    getElementById(id){ return makeEl(id); },
+    createElement(){ return makeEl(null); },
+  };
 
-  globalThis.navigator = { mediaDevices: { getUserMedia: async () => { const track = {kind:'video',readyState:'live',muted:false,stop(){track.readyState='ended';},addEventListener(){},getCapabilities(){return {};},getSettings(){return {facingMode:'environment'};},applyConstraints:async()=>{}}; return {getTracks:()=>[track],getVideoTracks:()=>[track]}; } }, wakeLock: { request: async () => ({ release(){} }) }, vibrate: () => true, onLine: true };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {
+    mediaDevices: { getUserMedia: async () => {
+      gumCalls++;
+      if(opts.gumError) throw opts.gumError;
+      const handlers = {};
+      const track = {
+        kind:'video', readyState:'live', muted:false,
+        stop(){ track.readyState = 'ended'; },
+        addEventListener(type, fn){ (handlers[type] = handlers[type] || []).push(fn); },
+        dispatch(type){ (handlers[type] || []).forEach(fn => fn()); },
+        getCapabilities(){ return {}; },
+        getSettings(){ return { facingMode:'environment' }; },
+        applyConstraints: async () => {},
+      };
+      tracks.push(track);
+      return { getTracks: () => [track], getVideoTracks: () => [track] };
+    } },
+    wakeLock: { request: async () => ({ release(){} }) },
+    vibrate: () => true,
+    onLine: opts.onLine === undefined ? true : opts.onLine,
+  } });
 
   const m = new Map();
   globalThis.localStorage = { getItem(k){return m.has(k)?m.get(k):null;}, setItem(k,v){m.set(k,String(v));}, removeItem(k){m.delete(k);} };
@@ -24,11 +57,27 @@ async function setupEnv(opts = {}) {
   globalThis.AudioContext = class { constructor(){this.state='running';this.currentTime=0;this.destination={};} resume(){this.state='running';return Promise.resolve();} createOscillator(){return {type:'sine',frequency:{value:0,setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(n){return n;},start(){},stop(){},onended:null};} createGain(){return {gain:{value:0,setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(n){return n;}};} };
   globalThis.webkitAudioContext = globalThis.AudioContext;
   globalThis.ResizeObserver = class { observe(){} disconnect(){} };
-  globalThis.performance = { now: () => Date.now() };
+  globalThis.performance = { now: () => now };
+  globalThis.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  const advance = (ms) => { now += ms; };
+  const flushRaf = () => { const q = rafQueue.splice(0); for(const cb of q) cb(now); return q.length; };
+  const flushMicro = async () => {
+    for(let i = 0; i < 20; i++) await Promise.resolve();
+    await new Promise(r => setTimeout(r, 0));
+    for(let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  const setVisibility = (v) => {
+    globalThis.document.visibilityState = v;
+    const hs = docListeners['visibilitychange'] || [];
+    return Promise.all(hs.map(fn => fn()));
+  };
   globalThis.setInterval = () => 0;
   globalThis.clearInterval = () => {};
   globalThis.lucide = { createIcons(){} };
   globalThis.devicePixelRatio = 1;
+  globalThis.tf = opts.tf || {};
+  globalThis.cocoSsd = opts.cocoSsd || { load: async () => ({ detect: async () => [] }) };
 
   const { Safety } = await import('../src/engine/safety.js');
   const { Vigia } = await import('../src/engine/vigia.js');
@@ -38,7 +87,11 @@ async function setupEnv(opts = {}) {
   const { createController } = await import('../src/core/controller.js');
   globalThis.Safety = Safety; globalThis.Vigia = Vigia; globalThis.LABELS = LABELS;
   Vigia.init(LABELS);
-  return { Safety, Vigia, LABELS, createSpeech, createVision, createController };
+  return {
+    Safety, Vigia, LABELS, createSpeech, createVision, createController,
+    tracks, advance, flushRaf, flushMicro, setVisibility,
+    get gumCalls(){ return gumCalls; },
+  };
 }
 
 async function makeState(overrides = {}){
@@ -79,6 +132,69 @@ test('vigiar cachorro funciona depois do boot', async () => {
   await new Promise(r => setTimeout(r, 50));
   assert.ok(speeches.some(s => /entrou na lista de vigilância/i.test(s)), speeches.join(' | '));
   assert.strictEqual(env.Vigia.has('dog'), true);
+});
+
+test('track encerrado reseta stream, timer, botão e idle', async () => {
+  const env = await setupEnv();
+  const state = await makeState();
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  const refs = { root: globalThis.document.body, video: globalThis.document.body, overlay: globalThis.document.body, scene: globalThis.document.body };
+  const ctrl = env.createController({ state, refs });
+  state.toastFn = () => {};
+  await ctrl.start('live');
+  await env.flushMicro();
+  const track = env.tracks[env.tracks.length - 1];
+  assert.ok(track, 'track criado');
+  track.dispatch('ended');
+  await new Promise(r => setTimeout(r, 220));
+  assert.strictEqual(state.running, false);
+  assert.strictEqual(state.main.stop, false);
+  assert.strictEqual(state.main.label, 'INICIAR');
+  assert.strictEqual(state.idleVisible, true);
+  assert.strictEqual(state.stream, null);
+  assert.strictEqual(state.track, null);
+  assert.strictEqual(state.timer, null);
+  assert.ok(speeches.some(s => /câmera foi interrompida/i.test(s)), speeches.join(' | '));
+});
+
+test('permissão negada reseta app e mantém a UI em idle', async () => {
+  const env = await setupEnv();
+  const state = await makeState();
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  const denied = new Error('denied'); denied.name = 'NotAllowedError';
+  globalThis.navigator.mediaDevices.getUserMedia = async () => { throw denied; };
+  const refs = { root: globalThis.document.body, video: globalThis.document.body, overlay: globalThis.document.body, scene: globalThis.document.body };
+  const ctrl = env.createController({ state, refs });
+  state.toastFn = () => {};
+  await ctrl.start('live');
+  await new Promise(r => setTimeout(r, 220));
+  assert.strictEqual(state.running, false);
+  assert.strictEqual(state.main.stop, false);
+  assert.strictEqual(state.main.label, 'INICIAR');
+  assert.strictEqual(state.idleVisible, true);
+  assert.strictEqual(state.timer, null);
+  assert.ok(speeches.some(s => /Permissão de câmera negada/i.test(s)), speeches.join(' | '));
+});
+
+test('falha ao carregar modelo reseta app e mantém idle', async () => {
+  const env = await setupEnv();
+  const state = await makeState();
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  globalThis.cocoSsd = { load: async () => { throw new Error('model'); } };
+  const refs = { root: globalThis.document.body, video: globalThis.document.body, overlay: globalThis.document.body, scene: globalThis.document.body };
+  const ctrl = env.createController({ state, refs });
+  state.toastFn = () => {};
+  await ctrl.start('live');
+  await new Promise(r => setTimeout(r, 220));
+  assert.strictEqual(state.running, false);
+  assert.strictEqual(state.main.stop, false);
+  assert.strictEqual(state.main.label, 'INICIAR');
+  assert.strictEqual(state.idleVisible, true);
+  assert.strictEqual(state.timer, null);
+  assert.ok(speeches.some(s => /Não foi possível carregar o modelo/i.test(s)), speeches.join(' | '));
 });
 
 test('controller smoke: handleCommand confirm-required', async () => {
