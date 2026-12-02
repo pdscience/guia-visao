@@ -2,7 +2,6 @@
    Portado de js/app.js (extração literal, escrita em `state` em vez de DOM). */
 import { LABELS, RISK_BIAS, TALL, TYPES_SIM } from '../engine/labels.js';
 import { Vigia } from '../engine/vigia.js';
-import { Safety } from '../engine/safety.js';
 import { enrich as enrichFn, phrase as phraseFn } from '../engine/risk.js';
 import { fusePersonal as fusePersonalFn, MeuKNn, ObstDB } from './obstacles.js';
 import { raw } from './raw.js';
@@ -273,7 +272,7 @@ export function createVision(state, refs, speech){
         silent:true,
         alert:{ title:'Câmera indisponível', sub:'DETECÇÃO NÃO INICIADA', tag:'ERRO', icon:'danger', aria:'Câmera indisponível. A detecção não iniciou.', outline:'', dim:true },
       });
-      speech.speak(Safety.cameraError(err), true);
+      speech.speak(negado ? 'Permissão de câmera negada. A detecção não iniciou. Para simular, diga demonstração.' : 'Não foi possível acessar a câmera. A detecção não iniciou. Para simular, diga demonstração.', true);
       logEvent('ERRO', negado ? 'permissão de câmera negada' : 'acesso à câmera indisponível','#FF4E3E');
     }
   }
