@@ -15,7 +15,7 @@ async function setupEnv(opts = {}) {
   let gumCalls = 0;
   let now = 100000;
   const rafQueue = [];
-  function makeEl(id){ if(!elements.has(id)) elements.set(id, {id, textContent:'', classList:{add(){},remove(){},toggle(){},contains(){return false;}}, style:{setProperty(){},removeProperty(){}}, setAttribute(){}, getAttribute(){return null;}, removeAttribute(){}, addEventListener(){}, dispatch(){}, click(){}, focus(){}, blur(){}, getContext(){return {clearRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},arc(){},arcTo(){},closePath(){},measureText(){return {width:10};},fillText(){},fillRect(){},save(){},restore(){},translate(){},setTransform(){},createLinearGradient(){return {addColorStop(){}};},createRadialGradient(){return {addColorStop(){}};}};}, play:async()=>{}, pause(){}, readyState:2, videoWidth:640, videoHeight:480, currentTime:1, clientWidth:400, clientHeight:800, width:0, height:0, value:'', checked:false, disabled:false, children:[] }); return elements.get(id); }
+  function makeEl(id){ if(!elements.has(id)) elements.set(id, {id, textContent:'', classList:{add(){},remove(){},toggle(){},contains(){return false;}}, style:{setProperty(){},removeProperty(){}}, setAttribute(){}, getAttribute(){return null;}, removeAttribute(){}, addEventListener(){}, dispatch(){}, click(){}, focus(){}, blur(){}, getContext(){return {clearRect(){},drawImage(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},fill(){},arc(){},arcTo(){},closePath(){},measureText(){return {width:10};},fillText(){},fillRect(){},save(){},restore(){},translate(){},setTransform(){},createLinearGradient(){return {addColorStop(){}};},createRadialGradient(){return {addColorStop(){}};}};}, play:async()=>{}, pause(){}, readyState:2, videoWidth:640, videoHeight:480, currentTime:1, clientWidth:400, clientHeight:800, width:0, height:0, value:'', checked:false, disabled:false, children:[] }); return elements.get(id); }
   globalThis.document = {
     body: makeEl('body'), activeElement: null, visibilityState: 'visible',
     addEventListener(type, fn){ (docListeners[type] = docListeners[type] || []).push(fn); },
@@ -99,6 +99,22 @@ async function makeState(overrides = {}){
   return createState(Object.assign({ autoVoice: false }, overrides));
 }
 
+function makeRefs(){
+  return { root: globalThis.document.body, video: globalThis.document.body, overlay: globalThis.document.body, scene: globalThis.document.body };
+}
+
+const pause = (ms = 220) => new Promise(r => setTimeout(r, ms));
+
+async function setupController(stateOverrides = {}, envOpts = {}){
+  const env = await setupEnv(envOpts);
+  const state = await makeState(stateOverrides);
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  const ctrl = env.createController({ state, refs: makeRefs() });
+  state.toastFn = () => {};
+  return { env, state, ctrl, speeches };
+}
+
 test('controller: câmera negada fala o erro', async () => {
   const env = await setupEnv();
   const state = { mode:'idle', running:false, autoVoice:false, tts:true, rate:1, vib:true, son:true, sens:1, knnOn:true, knnReady:false, knnCount:{}, telemetry:[], alert:{title:'Detecção pausada',sub:'SEM ANÁLISE',tag:'PARADO',icon:'ok',aria:'Detecção pausada. Sem análise.',outline:'',dim:true}, chip:{status:'PRONTO',fps:'-- FPS',offline:false}, main:{pressed:false,label:'INICIAR',stop:false}, stats:{det:0,voice:0,vib:0,time:'00:00'}, prefs:{}, liveAlert:'', idleVisible:true, introVisible:true, sheet:null, toast:{text:'',show:false}, lastDets:[], lastRaw:{n:0,top:'nada'}, personalHit:null, ttsErr:null, ttsNoVoiceLogged:false, inferErr:null, inferErrLogged:false, simItems:[], lastSpoke:0, lastVib:0, lastKey:'', stableKey:'', stableCount:0, lastPan:0, closeness:0, risk:0, noFrameSince:0, noFrameWarned:false, lastFree:true, lastFrameTs:0, lastVideoTime:0, lastVideoTimeAt:Date.now(), readyAnnounced:false, pendingCmd:null, pendingAt:0, sessionT:0, timer:null, wake:null, inferBusy:false, modelReady:false, modelBase:null, stream:null, track:null, torchOn:false, listening:false, recog:null, small:null, sctx:null, sw:0, sh:0, actx:null, voiceCount:0, vibCount:0, detCount:0, frames:0, roadOff:0, simLast:0, vibrate:(p)=>{}, toastFn:(m)=>{}, speakStart:0, micPaused:false, ttsBusy:false, ttsQueue:null, speakSeq:0, micStop:null, voice:null, autoVoice:false, knnNames:{}, freeSpeech:'Nenhum obstáculo reconhecido agora. Isso não garante caminho livre; siga com cautela.' };
@@ -176,6 +192,7 @@ test('permissão negada reseta app e mantém a UI em idle', async () => {
   assert.strictEqual(state.idleVisible, true);
   assert.strictEqual(state.timer, null);
   assert.ok(speeches.some(s => /Permissão de câmera negada/i.test(s)), speeches.join(' | '));
+  assert.ok(!speeches.some(s => /Boa caminhada/i.test(s)), 'não pode prometer caminhada: ' + speeches.join(' | '));
 });
 
 test('falha ao carregar modelo reseta app e mantém idle', async () => {
@@ -195,6 +212,138 @@ test('falha ao carregar modelo reseta app e mantém idle', async () => {
   assert.strictEqual(state.idleVisible, true);
   assert.strictEqual(state.timer, null);
   assert.ok(speeches.some(s => /Não foi possível carregar o modelo/i.test(s)), speeches.join(' | '));
+});
+
+test('estado pausado não mostra caminho livre', async () => {
+  const { ctrl, state } = await setupController();
+  ctrl.stopAll();
+  assert.match(state.alert.title, /pausada/i);
+  assert.strictEqual(state.alert.sub, 'SEM ANÁLISE');
+  assert.ok(!/caminho livre/i.test(state.alert.title + ' ' + state.alert.sub));
+});
+
+test('describe parado não afirma caminho livre', async () => {
+  const { ctrl, speeches } = await setupController();
+  await ctrl.describe();
+  await pause();
+  assert.ok(speeches.some(s => /Detecção pausada/i.test(s)), speeches.join(' | '));
+  assert.ok(!speeches.some(s => /Caminho livre/i.test(s)), speeches.join(' | '));
+});
+
+test('describe com frame fresco não promete caminho livre sem detecções', async () => {
+  const { ctrl, state, speeches } = await setupController();
+  state.running = true; state.mode = 'live'; state.modelReady = true;
+  state.lastFrameTs = performance.now();
+  await ctrl.describe();
+  await pause();
+  assert.ok(speeches.some(s => /não garante caminho livre/i.test(s)), speeches.join(' | '));
+});
+
+test('comando parar sem ativação pede confirmação e não para', async () => {
+  const { ctrl, state, speeches } = await setupController();
+  state.running = true; state.mode = 'live';
+  ctrl.handleCommand('parar');
+  await pause();
+  assert.ok(speeches.some(s => /confirmar/i.test(s)), speeches.join(' | '));
+  assert.strictEqual(state.running, true);
+});
+
+test('confirmar executa a parada', async () => {
+  const { ctrl, state, speeches } = await setupController();
+  state.running = true; state.mode = 'live';
+  ctrl.handleCommand('parar');
+  await pause(50);
+  ctrl.handleCommand('confirmar parar');
+  await pause();
+  assert.strictEqual(state.running, false);
+  assert.ok(speeches.some(s => /Detecção pausada/i.test(s)), speeches.join(' | '));
+});
+
+test('ativação por voz executa comando crítico sem confirmação', async () => {
+  const { ctrl, state, speeches } = await setupController();
+  state.running = true; state.mode = 'live';
+  ctrl.handleCommand('guia visão parar');
+  await pause();
+  assert.strictEqual(state.running, false);
+  assert.ok(!speeches.some(s => /confirmar/i.test(s)), speeches.join(' | '));
+});
+
+test('socorro sem ativação não aciona alarme antes da confirmação', async () => {
+  const env = await setupEnv();
+  const state = await makeState();
+  const vibrations = [];
+  globalThis.navigator.vibrate = (p) => { vibrations.push(p); return true; };
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  const ctrl = env.createController({ state, refs: makeRefs() });
+  state.toastFn = () => {};
+  ctrl.handleCommand('socorro');
+  await pause();
+  assert.ok(speeches.some(s => /confirmar/i.test(s)), speeches.join(' | '));
+  assert.strictEqual(vibrations.length, 0);
+});
+
+test('SOS aciona alarme local e informa que não faz chamadas', async () => {
+  const env = await setupEnv();
+  const state = await makeState();
+  const vibrations = [];
+  globalThis.navigator.vibrate = (p) => { vibrations.push(p); return true; };
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  const ctrl = env.createController({ state, refs: makeRefs() });
+  state.toastFn = () => {};
+  ctrl.triggerSOS();
+  await pause();
+  assert.ok(speeches.some(s => /Nenhuma chamada foi feita/i.test(s)), speeches.join(' | '));
+  assert.ok(vibrations.length > 0);
+});
+
+test('só anuncia detecção ativa depois do primeiro frame', async () => {
+  const { env, ctrl, state, speeches } = await setupController();
+  await ctrl.start('live');
+  await env.flushMicro();
+  assert.ok(!speeches.some(s => /Boa caminhada|Detecção ativa/i.test(s)), 'anunciou antes do frame: ' + speeches.join(' | '));
+  assert.ok(!/caminho livre/i.test(state.alert.title));
+  await env.flushRaf();
+  await env.flushMicro();
+  await pause();
+  assert.ok(speeches.some(s => /Detecção ativa/i.test(s)), speeches.join(' | '));
+  assert.match(state.alert.title, /Detecção ativa/i);
+  assert.strictEqual(state.running, true);
+});
+
+test('câmera sem frames para a detecção em vez de continuar', async () => {
+  const { env, ctrl, state, speeches } = await setupController();
+  await ctrl.start('live');
+  await env.flushMicro();
+  await env.flushRaf();
+  await env.flushMicro();
+  assert.strictEqual(state.running, true);
+  globalThis.document.body.readyState = 0;
+  env.advance(3100);
+  await env.flushRaf();
+  env.advance(3100);
+  await env.flushRaf();
+  await pause();
+  assert.strictEqual(state.running, false);
+  assert.ok(speeches.some(s => /câmera foi interrompida/i.test(s)), speeches.join(' | '));
+});
+
+test('ocultar o app pausa e voltar retoma a detecção', async () => {
+  const { env, ctrl, state } = await setupController();
+  await ctrl.start('live');
+  await env.flushMicro();
+  await env.flushRaf();
+  await env.flushMicro();
+  assert.strictEqual(state.running, true);
+  await env.setVisibility('hidden');
+  await pause(20);
+  assert.strictEqual(state.running, false);
+  const before = env.gumCalls;
+  await env.setVisibility('visible');
+  await pause(50);
+  assert.ok(env.gumCalls > before, 'deve readquirir a câmera ao voltar');
+  assert.strictEqual(state.running, true);
 });
 
 test('controller smoke: handleCommand confirm-required', async () => {
