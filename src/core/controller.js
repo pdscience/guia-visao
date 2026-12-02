@@ -26,6 +26,7 @@ export function createController({ state, refs }){
     state.stats = state.stats || {}; state.stats.vib = state.vibCount;
   };
   state.freeSpeech = Safety.freeSpeech();
+  Vigia.init(LABELS);
 
   // wake lock etc. handled in start
   state.simItems = state.simItems || [];

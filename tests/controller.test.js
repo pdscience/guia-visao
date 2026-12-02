@@ -41,6 +41,11 @@ async function setupEnv(opts = {}) {
   return { Safety, Vigia, LABELS, createSpeech, createVision, createController };
 }
 
+async function makeState(overrides = {}){
+  const { createState } = await import('../src/state/store.js');
+  return createState(Object.assign({ autoVoice: false }, overrides));
+}
+
 test('controller: câmera negada fala o erro', async () => {
   const env = await setupEnv();
   const state = { mode:'idle', running:false, autoVoice:false, tts:true, rate:1, vib:true, son:true, sens:1, knnOn:true, knnReady:false, knnCount:{}, telemetry:[], alert:{title:'Detecção pausada',sub:'SEM ANÁLISE',tag:'PARADO',icon:'ok',aria:'Detecção pausada. Sem análise.',outline:'',dim:true}, chip:{status:'PRONTO',fps:'-- FPS',offline:false}, main:{pressed:false,label:'INICIAR',stop:false}, stats:{det:0,voice:0,vib:0,time:'00:00'}, prefs:{}, liveAlert:'', idleVisible:true, introVisible:true, sheet:null, toast:{text:'',show:false}, lastDets:[], lastRaw:{n:0,top:'nada'}, personalHit:null, ttsErr:null, ttsNoVoiceLogged:false, inferErr:null, inferErrLogged:false, simItems:[], lastSpoke:0, lastVib:0, lastKey:'', stableKey:'', stableCount:0, lastPan:0, closeness:0, risk:0, noFrameSince:0, noFrameWarned:false, lastFree:true, lastFrameTs:0, lastVideoTime:0, lastVideoTimeAt:Date.now(), readyAnnounced:false, pendingCmd:null, pendingAt:0, sessionT:0, timer:null, wake:null, inferBusy:false, modelReady:false, modelBase:null, stream:null, track:null, torchOn:false, listening:false, recog:null, small:null, sctx:null, sw:0, sh:0, actx:null, voiceCount:0, vibCount:0, detCount:0, frames:0, roadOff:0, simLast:0, vibrate:(p)=>{}, toastFn:(m)=>{}, speakStart:0, micPaused:false, ttsBusy:false, ttsQueue:null, speakSeq:0, micStop:null, voice:null, autoVoice:false, knnNames:{}, freeSpeech:'Nenhum obstáculo reconhecido agora. Isso não garante caminho livre; siga com cautela.' };
@@ -58,6 +63,22 @@ test('controller: câmera negada fala o erro', async () => {
   for(let i=0;i<5;i++){ await new Promise(r=>setTimeout(r,50)); }
   assert.ok(speeches.some(s=>/Permissão de câmera negada/i.test(s)), speeches.join(' | '));
   assert.strictEqual(state.running, false);
+});
+
+test('vigiar cachorro funciona depois do boot', async () => {
+  const env = await setupEnv();
+  env.Vigia.init({}); // linha de base: catálogo vazio, como no boot real
+  const state = await makeState();
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.text && u.text.trim()) speeches.push(u.text); if(u && u.onend) u.onend(); };
+  const refs = { root: globalThis.document.body, video: globalThis.document.body, overlay: globalThis.document.body, scene: globalThis.document.body };
+  const ctrl = env.createController({ state, refs });
+  state.toastFn = () => {};
+  assert.strictEqual(env.Vigia.findByName('cachorro'), 'dog', 'controller deve inicializar o catálogo de vigia');
+  ctrl.handleCommand('vigiar cachorro');
+  await new Promise(r => setTimeout(r, 50));
+  assert.ok(speeches.some(s => /entrou na lista de vigilância/i.test(s)), speeches.join(' | '));
+  assert.strictEqual(env.Vigia.has('dog'), true);
 });
 
 test('controller smoke: handleCommand confirm-required', async () => {
