@@ -276,6 +276,15 @@
           </ul>
         </div>
         <div class="relative px-7 pb-[max(2rem,env(safe-area-inset-bottom))] rise d6">
+          <div v-if="state.installHint" @click.stop class="mb-4 rounded-2xl border border-[#00FF41]/35 bg-[#00FF41]/8 p-4" role="region" aria-label="Instalar aplicativo">
+            <p class="flex items-center gap-2 font-extrabold text-[14px] text-white"><i data-lucide="download" class="w-4.5 h-4.5 text-[#00FF41]"></i>Instalar o Guia Visão</p>
+            <p v-if="state.installHint === 'prompt'" class="mt-1.5 text-[13px] leading-relaxed text-white/60">Abre em tela cheia, como aplicativo — sem precisar abrir o navegador toda vez.</p>
+            <p v-else class="mt-1.5 text-[13px] leading-relaxed text-white/60">No iPhone: toque em <strong class="text-white/85">Compartilhar</strong> e depois em <strong class="text-white/85">Adicionar à Tela de Início</strong>.</p>
+            <div class="mt-3 flex gap-2">
+              <button v-if="state.installHint === 'prompt'" id="btnInstall" @click.stop="onInstallClick" aria-label="Instalar o Guia Visão como aplicativo" class="h-11 px-5 rounded-xl bg-gradient-to-br from-[#39FF7A] to-[#00C93A] text-[#0b0e05] font-black text-[13px] active:scale-[.98] transition">Instalar</button>
+              <button id="btnInstallDismiss" @click.stop="onInstallDismiss" :aria-label="state.installHint === 'ios' ? 'Entendi, fechar convite de instalação' : 'Agora não instalar'" class="h-11 px-5 rounded-xl border border-white/15 bg-white/5 text-white/75 font-bold text-[13px] active:scale-[.98] transition">{{ state.installHint === 'ios' ? 'Entendi' : 'Agora não' }}</button>
+            </div>
+          </div>
           <button id="btnStartCam" class="w-full h-16 rounded-2xl bg-gradient-to-br from-[#39FF7A] to-[#00C93A] text-[#0b0e05] font-black text-[16px] tracking-tight flex items-center justify-center gap-3 active:scale-[.98] transition shadow-[0_20px_50px_-14px_rgba(0,255,65,.5)]">
             <i data-lucide="camera" class="w-5.5 h-5.5"></i>Ativar câmera
           </button>
@@ -323,7 +332,7 @@ import { onMounted, ref, watch } from 'vue';
 import { createState } from './state/store.js';
 import { createController } from './core/controller.js';
 import { readPrefs, savePrefs } from './core/prefs.js';
-import { registerSW, setOfflineUI } from './core/pwa.js';
+import { registerSW, setOfflineUI, initInstallPrompt, promptInstall, markInstallSeen } from './core/pwa.js';
 import { PRESETS } from './core/obstacles.js';
 
 const appRef = ref(null);
@@ -333,6 +342,7 @@ const sceneRef = ref(null);
 const presets = PRESETS;
 
 const state = createState();
+state.installHint = null;
 
 let ctrl = null;
 let toastTimer = null;
@@ -344,6 +354,17 @@ function rangeEl(id){ return document.getElementById(id); }
 function paintRange(el){ if(!el) return; const p = (el.value - el.min) / (el.max - el.min) * 100; el.style.setProperty('--fill', p + '%'); }
 function save(){ savePrefs(state); }
 
+async function onInstallClick(){
+  markInstallSeen(localStorage);
+  const r = await promptInstall();
+  state.installHint = null;
+  if(r.outcome === 'accepted') ctrl?.speak('Guia Visão instalado. Da próxima vez, abra pelo ícone na tela inicial.', false);
+  else ctrl?.speak('Instalação não concluída. Você pode instalar depois pelo menu do navegador.', false);
+}
+function onInstallDismiss(){
+  markInstallSeen(localStorage);
+  state.installHint = null;
+}
 function onVoiceChange(e){ state.tts = e.target.checked; if(state.tts) ctrl?.speak('Voz ativada.'); save(); }
 function onAutoVoiceChange(e){
   state.autoVoice = e.target.checked;
@@ -421,6 +442,14 @@ onMounted(() => {
   state.vibrate = (p) => { if(!state.vib || !navigator.vibrate) return; navigator.vibrate(p); state.vibCount = (state.vibCount||0)+1; state.stats.vib = state.vibCount; };
 
   registerSW();
+  state.installHint = initInstallPrompt((kind) => {
+    state.installHint = kind;
+    if(kind){
+      state.liveStatus = 'Guia Visão pode ser instalado como aplicativo. Botão Instalar na tela inicial.';
+      ctrl?.speak('O Guia Visão pode ser instalado como aplicativo, para abrir em tela cheia. Toque no botão Instalar, na tela inicial.', false);
+      setTimeout(() => { try { window.lucide?.createIcons(); } catch (e) {} }, 0);
+    }
+  });
   window.addEventListener('guia:sw-update', () => state.toastFn('Nova versão disponível — recarregue'));
   setOfflineUI(state, !navigator.onLine);
   window.addEventListener('offline', ()=>{ setOfflineUI(state, true); state.liveStatus = 'Modo offline. Detecção usa modelo em cache.'; state.toastFn('MODO OFFLINE — usando cache'); });
