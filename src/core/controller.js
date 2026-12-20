@@ -221,6 +221,15 @@ export function createController({ state, refs }){
     vision.setChip('SEM CÂMERA');
   }
 
+  function onInferenceLost(reason){
+    if(!state.running || state.mode !== 'live') return;
+    logEvent('ERRO','inferência perdida: '+reason+' ('+(state.inferErr||'-')+')','#FF4E3E');
+    (state.vibrate||(()=>{}))([250,120,250,120,450]);
+    speak(Safety.inferenceLostSpeech(), true);
+    stopAll();
+    vision.setChip('ERRO IA');
+  }
+
   async function start(mode){
     if(state.running) return;
     state.running = true;
@@ -390,6 +399,7 @@ export function createController({ state, refs }){
 
   // wire vision's internal callbacks
   state.onCameraLost = onCameraLost;
+  state.onInferenceLost = onInferenceLost;
   state.announceReady = announceReady;
   // expose vision internals used by tests
   state.startLive = () => vision.startLive();
@@ -430,7 +440,7 @@ export function createController({ state, refs }){
     S: state,
     start, stopAll, describe, handleCommand, triggerSOS, setListening,
     setTorch, setRate, openSheet, closeSheets, repeatAlert, unlockAudio,
-    diagnose, handleVigia, announceReady, onCameraLost,
+    diagnose, handleVigia, announceReady, onCameraLost, onInferenceLost,
     speak: speech.speak, beep: speech.beep, resize: vision.resize,
     setAcc, listObstacles, trainObstacle, deleteObstacle,
     setCloudEnabled, setCloudKey, cloudState,

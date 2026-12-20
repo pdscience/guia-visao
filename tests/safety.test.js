@@ -105,3 +105,19 @@ test('SOS só executa após confirmação e informa que não faz chamadas', asyn
   assert.strictEqual(confirm.action, 'confirm');
   assert.match(S.sosSpeech(), /Nenhuma chamada foi feita/i);
 });
+
+test('inferHealth: falhas repetidas de inferência viram failed no limite', async () => {
+  const S = await loadSafety();
+  assert.strictEqual(typeof S.inferHealth, 'function');
+  assert.strictEqual(S.inferHealth(0), 'ok');
+  assert.strictEqual(S.inferHealth(2), 'ok');
+  assert.strictEqual(S.inferHealth(3), 'failed');
+  assert.strictEqual(S.inferHealth(10), 'failed');
+});
+
+test('inferenceLostSpeech avisa que parou e não avalia o caminho', async () => {
+  const S = await loadSafety();
+  assert.strictEqual(typeof S.inferenceLostSpeech, 'function');
+  assert.match(S.inferenceLostSpeech(), /detecção falhou/i);
+  assert.match(S.inferenceLostSpeech(), /não vou avaliar o caminho/i);
+});

@@ -13,6 +13,20 @@ export function createSpeech(state){
 // então o microfone é pausado durante a fala e só volta em finishSpeak.
 let voice = null;
 let ttsBusy = false, ttsQueue = null, micPaused = false, speakSeq = 0, micStop = null;
+let lastTtsFallbackAt = 0;
+// TTS falhou de vez: nunca calar — sinal sonoro grave + vibração longa, no máx. 1x a cada 4s
+function fallbackAlert(){
+  try{
+    const now = performance.now();
+    if(now - lastTtsFallbackAt < 4000) return;
+    lastTtsFallbackAt = now;
+    beep(220, 0.16, 0.15, 0);
+    setTimeout(()=>beep(220, 0.16, 0.15, 0), 180);
+    setTimeout(()=>beep(160, 0.22, 0.15, 0), 360);
+    if(state.vibrate) state.vibrate([300,100,300]);
+    logEvent('VOZ','TTS falhou — fallback sonoro/vibratório acionado','#FF4E3E');
+  }catch(e){}
+}
 function getVoicesSafe(){
   try{ return speechSynthesis.getVoices() || []; }catch(e){ return []; }
 }
@@ -116,6 +130,7 @@ function speakNow(text, retry=false){
       return;
     }
     logEvent('VOZ','ERRO TTS: '+err+detalhe,'#FF4E3E');
+    fallbackAlert();
     if(!getVoicesSafe().length && !state.ttsNoVoiceLogged){
       state.ttsNoVoiceLogged = true;
       logEvent('VOZ','nenhuma voz de síntese no navegador — instale espeak-ng/speech-dispatcher','#FF4E3E');
@@ -127,6 +142,7 @@ function speakNow(text, retry=false){
     // se o speak() lançar, não deixa ttsBusy preso até o watchdog de 8s
     state.ttsErr = (e && (e.message || e.name)) || 'speak falhou';
     logEvent('VOZ','ERRO TTS: '+state.ttsErr+' (exceção ao falar)','#FF4E3E');
+    fallbackAlert();
     ttsBusy = false; state.speakStart = 0;
     finishSpeak();
     return;
@@ -146,7 +162,8 @@ function finishSpeak(){
 }
 function speak(text, interrupt=false){
   state.liveAlert = text;
-  if(!state.tts || !('speechSynthesis' in window)) return;
+  if(!state.tts) return;
+  if(!('speechSynthesis' in window)){ fallbackAlert(); return; }
   const micReady = pauseMic();
   if(interrupt){
     ttsQueue = text;
@@ -182,7 +199,7 @@ setInterval(()=>{
     try{ speechSynthesis.cancel(); }catch(e){}
     // só força se a fala travada ainda for a atual (se o onend veio e uma
     // nova fala já começou, speakSeq mudou e este passo vira no-op)
-    setTimeout(()=>{ if(ttsBusy && speakSeq === my){ speakSeq++; finishSpeak(); } }, 200);
+    setTimeout(()=>{ if(ttsBusy && speakSeq === my){ speakSeq++; fallbackAlert(); finishSpeak(); } }, 200);
     logEvent('VOZ','TTS destravado (watchdog)','#FFC53D');
   }
 },1000);

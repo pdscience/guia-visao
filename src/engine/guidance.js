@@ -1,4 +1,5 @@
 /* src/engine/guidance.js — corredor livre e orientação de desvio (puro). */
+import { phrase } from './risk.js';
 
 function overlapsThird(box, x0, x1){
   const left = box[0], right = box[0] + box[2];
@@ -32,6 +33,22 @@ export function guidanceSpeech(dets, sw){
   if(c.suggestion === 'right') return 'Desvie para a direita.';
   if(c.suggestion === 'stop') return 'Pare. Sem passagem à frente.';
   return '';
+}
+
+// Fala completa de um alerta: atenção (risco >= 1) + frase do objeto +
+// urgência (TTC) + ação conforme o corredor livre. Risco 0 fica só informativo,
+// sem ordem de desvio; sem passagem vira "Pare", nunca um desvio chutado.
+export function alertSpeech(d, dets, sw, opts = {}){
+  if(!d) return '';
+  const urgent = !!(opts && opts.urgent);
+  const risk = Number.isFinite(opts && opts.risk) ? opts.risk : (urgent ? 2 : (d.risk || 0));
+  const eff = { ...d, risk };
+  const list = (dets && dets.length) ? dets.map(x => (x === d ? eff : x)) : [eff];
+  let msg = (risk >= 1 ? 'Atenção. ' : '') + phrase(eff);
+  if(urgent) msg += ' Aproximando rápido.';
+  const guide = guidanceSpeech(list, sw);
+  if(guide) msg += ' ' + guide;
+  return msg;
 }
 
 // Até `max` obstáculos de risco, sem repetir classe+direção.

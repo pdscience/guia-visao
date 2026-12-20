@@ -3,6 +3,8 @@ export const Safety = (() => {
   const STALE_MS = 3000;
   const STALL_MS = 2500;
   const CONFIRM_MAX_MS = 15000;
+  const INFER_FAIL_LIMIT = 3;
+  const INFER_TIMEOUT_MS = 2500;
 
   function norm(t){
     return String(t == null ? '' : t).toLowerCase()
@@ -29,6 +31,13 @@ export const Safety = (() => {
   }
   function cameraLostSpeech(){
     return 'A câmera foi interrompida. A detecção parou. Diga Guia Visão, iniciar para retomar.';
+  }
+  function inferenceLostSpeech(){
+    return 'A detecção falhou e parou. Não vou avaliar o caminho. Diga Guia Visão, iniciar para tentar novamente.';
+  }
+  function inferHealth(consecutiveFailures){
+    const n = Number.isFinite(consecutiveFailures) ? consecutiveFailures : 0;
+    return n >= INFER_FAIL_LIMIT ? 'failed' : 'ok';
   }
   function sosSpeech(){
     return 'Alarme de emergência acionado. Nenhuma chamada foi feita. Peça ajuda em voz alta e aproxime-se de pessoas.';
@@ -94,9 +103,9 @@ export const Safety = (() => {
   }
 
   return {
-    STALE_MS, STALL_MS, CONFIRM_MAX_MS,
+    STALE_MS, STALL_MS, CONFIRM_MAX_MS, INFER_FAIL_LIMIT, INFER_TIMEOUT_MS,
     norm, has,
-    startSpeech, readySpeech, cameraError, cameraLostSpeech, sosSpeech, cancelledSpeech,
+    startSpeech, readySpeech, cameraError, cameraLostSpeech, inferenceLostSpeech, inferHealth, sosSpeech, cancelledSpeech,
     canDescribe, describeBlocked, freeSpeech, cameraHealth,
     kindOf, confirmPrompt, voiceDecision,
   };

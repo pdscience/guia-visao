@@ -398,3 +398,120 @@ test('vision delega perda de câmera ao controller', async () => {
   vision.onCameraLost('teste');
   assert.strictEqual(called, 'teste');
 });
+
+
+async function flushTicks(n = 8){ for(let i=0;i<n;i++) await new Promise(r=>setTimeout(r,0)); }
+
+function liveTestState(extra = {}){
+  return { mode:'idle', running:false, autoVoice:false, tts:true, rate:1, vib:true, son:true, sens:1, torchAuto:false, groundAuto:false,
+    knnOn:true, knnReady:false, knnCount:{}, telemetry:[], alert:{title:'Detecção pausada',sub:'SEM ANÁLISE',tag:'PARADO',icon:'ok',aria:'Detecção pausada.',outline:'',dim:true},
+    chip:{status:'PRONTO',fps:'-- FPS',offline:false}, main:{pressed:false,label:'INICIAR',stop:false}, stats:{det:0,voice:0,vib:0,time:'00:00'},
+    prefs:{}, liveAlert:'', idleVisible:true, introVisible:true, sheet:null, toast:{text:'',show:false}, lastDets:[], lastRaw:{n:0,top:'nada'},
+    personalHit:null, ttsErr:null, ttsNoVoiceLogged:false, inferErr:null, inferErrLogged:false, simItems:[], lastSpoke:0, lastVib:0, lastKey:'', stableKey:'', stableCount:0,
+    lastPan:0, closeness:0, risk:0, noFrameSince:0, noFrameWarned:false, lastFree:true, lastFrameTs:0, lastVideoTime:0, lastVideoTimeAt:0,
+    readyAnnounced:false, pendingCmd:null, pendingAt:0, sessionT:0, timer:null, wake:null, inferBusy:false, modelReady:true, modelBase:'lite_mobilenet_v2',
+    stream:null, track:null, torchOn:false, listening:false, recog:null, small:null, sctx:null, sw:0, sh:0, actx:null, voiceCount:0, vibCount:0, detCount:0,
+    frames:0, roadOff:0, simLast:0, toastFn:()=>{}, speakStart:0, micPaused:false, ttsBusy:false, ttsQueue:null, speakSeq:0, micStop:null, voice:null, voiceName:null,
+    knnNames:{}, freeSpeech:'Nenhum obstáculo reconhecido agora. Isso não garante caminho livre; siga com cautela.', lastDetTs:Date.now(),
+    lastTopBbox:null, lastTopCls:null, lastTopDist:null, lastTopTs:0, rateVal:'1.0×', sensVal:'NORMAL', prefMode:'live', startedOnce:false,
+    resumeOnVisible:false, resumeMode:'live', sosFired:false, lastTap:0, lastPulse:0, riskColor:'#00FF41', myObstacles:[], myObstName:'', trainStatus:'PRONTO', training:false, ...extra };
+}
+
+async function startLiveHarness(env, state){
+  // Node >=21: global navigator é getter-only — defineProperty instala o fake
+  const fakeTrack = { kind:'video', readyState:'live', muted:false, stop(){ this.readyState='ended'; }, addEventListener(){}, getCapabilities(){ return {}; }, getSettings(){ return { facingMode:'environment' }; }, applyConstraints: async () => {} };
+  Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [fakeTrack], getVideoTracks: () => [fakeTrack] }) }, wakeLock: { request: async () => ({ release(){} }) }, vibrate: () => true, onLine: true }, configurable: true, writable: true });
+  const speeches = [];
+  globalThis.speechSynthesis.speak = (u) => { if(u&&u.text&&u.text.trim()) speeches.push(u.text); if(u&&u.onend) u.onend(); };
+  const cam = globalThis.document.querySelector('#cam');
+  cam.readyState = 2; cam.videoWidth = 640; cam.videoHeight = 480; cam.currentTime = 1;
+  const rafQueue = [];
+  globalThis.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  // canvas falso do setupEnv não tem drawImage/getImageData: completa o fake
+  const origCreate = globalThis.document.createElement.bind(globalThis.document);
+  globalThis.document.createElement = (tag) => { const el = origCreate(tag); const origCtx = el.getContext.bind(el); el.getContext = (...a) => { const ctx = origCtx(...a); ctx.drawImage = () => {}; ctx.getImageData = () => ({ data: new Uint8ClampedArray(16) }); return ctx; }; return el; };
+  const refs = { root: globalThis.document.body, video: cam, overlay: globalThis.document.body, scene: globalThis.document.body };
+  const ctrl = env.createController({ state, refs });
+  await ctrl.start('live');
+  await flushTicks(12);
+  async function stepRaf(){
+    const cb = rafQueue.shift();
+    assert.ok(cb, 'loopLive deve agendar o próximo frame via rAF');
+    await cb();
+    await flushTicks(4);
+    await new Promise(r=>setTimeout(r,200)); // fala interrupt sai ~120ms depois
+  }
+  return { ctrl, speeches, cam, stepRaf };
+}
+
+test('watchdog: frame congelado anuncia perda de câmera e para a detecção', async () => {
+  const env = await setupEnv();
+  let fakeNow = 100000;
+  globalThis.performance.now = () => fakeNow;
+  const state = liveTestState({ model: { detect: async () => [] } });
+  const h = await startLiveHarness(env, state);
+  await h.stepRaf();
+  assert.strictEqual(state.running, true);
+  fakeNow += 3001; // currentTime continua 1: imagem congelada
+  await h.stepRaf();
+  assert.ok(h.speeches.some(s => /câmera foi interrompida/i.test(s)), h.speeches.join(' | '));
+  assert.strictEqual(state.running, false);
+});
+
+test('watchdog: inferência falhando repetidamente anuncia erro e para (nunca fica DETECTANDO mudo)', async () => {
+  const env = await setupEnv();
+  let fakeNow = 200000;
+  globalThis.performance.now = () => fakeNow;
+  const state = liveTestState({ model: { detect: async () => { throw new Error('tf boom'); } } });
+  const h = await startLiveHarness(env, state);
+  for(let i=0;i<4;i++){ fakeNow += 250; await h.stepRaf(); if(!state.running) break; }
+  assert.ok(h.speeches.some(s => /detecção falhou/i.test(s)), h.speeches.join(' | '));
+  assert.strictEqual(state.running, false);
+  assert.match(state.chip.status, /ERRO/i);
+});
+
+test('watchdog: detect travado (nunca resolve) anuncia erro em vez de congelar mudo', async () => {
+  const env = await setupEnv();
+  let fakeNow = 300000;
+  globalThis.performance.now = () => fakeNow;
+  const state = liveTestState({ model: { detect: () => new Promise(()=>{}) } });
+  const h = await startLiveHarness(env, state);
+  fakeNow += 250;
+  await Promise.race([h.stepRaf(), new Promise(r=>setTimeout(r,4000))]); // deve destravar pelo timeout interno, não pendurar
+  assert.ok(h.speeches.some(s => /detecção falhou/i.test(s)), h.speeches.join(' | '));
+  assert.strictEqual(state.running, false);
+});
+
+test('TTS com erro final usa fallback vibratório em vez de calar', async () => {
+  const env = await setupEnv();
+  const vibrations = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: globalThis.navigator.mediaDevices, wakeLock: { request: async () => ({ release(){} }) }, vibrate: (p) => { vibrations.push(p); return true; }, onLine: true }, configurable: true, writable: true });
+  const state = liveTestState({ modelReady:false });
+  globalThis.speechSynthesis.speak = (u) => { if(u && u.onerror) u.onerror({ error: 'audio-busy' }); };
+  const refs = { root: globalThis.document.body, video: globalThis.document.body, overlay: globalThis.document.body, scene: globalThis.document.body };
+  const ctrl = env.createController({ state, refs });
+  ctrl.speak('Pessoa à frente', true);
+  await flushTicks(10);
+  await new Promise(r=>setTimeout(r,350)); // fala interrupt + retry interno levam ~120ms+
+  assert.ok(vibrations.some(p => Array.isArray(p) && p.includes(300)), JSON.stringify(vibrations));
+});
+
+test('sugestão de desvio mudou: fala na hora, sem esperar o repeat', async () => {
+  const env = await setupEnv();
+  let fakeNow = 400000;
+  globalThis.performance.now = () => fakeNow;
+  let current = [{ class: 'car', score: 0.9, bbox: [250, 80, 150, 320] }];
+  const state = liveTestState({ model: { detect: async () => current } });
+  const h = await startLiveHarness(env, state);
+  await h.stepRaf();
+  assert.ok(h.speeches.some(s => /Desvie para a esquerda/i.test(s)), h.speeches.join(' | '));
+  const speechesBefore = h.speeches.length;
+  // caminhão passa a bloquear a esquerda: desvio correto vira direita
+  current = [
+    { class: 'car', score: 0.9, bbox: [250, 80, 150, 320] },
+    { class: 'truck', score: 0.9, bbox: [20, 150, 150, 150] },
+  ];
+  fakeNow += 900; // >800ms (guarda anti-spam) mas < repeat de 5s do risco 2
+  await h.stepRaf();
+  assert.ok(h.speeches.slice(speechesBefore).some(s => /Desvie para a direita/i.test(s)), h.speeches.join(' | '));
+});

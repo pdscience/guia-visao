@@ -75,3 +75,53 @@ test('alertsFor: remove duplicados de classe+direção', async () => {
   const list = [det('person', 270, 60, 1), det('person', 280, 60, 1)];
   assert.strictEqual(alertsFor(list, 2).length, 1);
 });
+
+test('alertSpeech risco 2 no centro: atenção + muito perto + desvie para o lado livre', async () => {
+  const { alertSpeech } = await load();
+  assert.strictEqual(typeof alertSpeech, 'function');
+  const d = det('car', 270, 60, 2, { nome: 'Carro', dir: 'à frente', dist: 1.5 });
+  const msg = alertSpeech(d, [d], 600);
+  assert.match(msg, /^Atenção\. Carro à frente/);
+  assert.match(msg, /muito perto/i);
+  assert.match(msg, /Desvie para a esquerda/i);
+});
+
+test('alertSpeech sem passagem: manda parar em vez de desviar', async () => {
+  const { alertSpeech } = await load();
+  const top = det('person', 270, 60, 2, { nome: 'Pessoa', dir: 'à frente', dist: 1 });
+  const list = [top, det('car', 20, 100, 1), det('bus', 500, 100, 1)];
+  const msg = alertSpeech(top, list, 600);
+  assert.match(msg, /Pare\. Sem passagem/i);
+  assert.doesNotMatch(msg, /Desvie/i);
+});
+
+test('alertSpeech lateral risco 1: atenção sem ordem de desvio', async () => {
+  const { alertSpeech } = await load();
+  const d = det('person', 10, 60, 1, { nome: 'Pessoa', dir: 'à esquerda', dist: 3 });
+  const msg = alertSpeech(d, [d], 600);
+  assert.match(msg, /^Atenção\./);
+  assert.match(msg, /à esquerda.*perto/i);
+  assert.doesNotMatch(msg, /Desvie/i);
+});
+
+test('alertSpeech risco 0: informativa, sem atenção nem desvio', async () => {
+  const { alertSpeech } = await load();
+  const d = det('person', 270, 60, 0, { nome: 'Pessoa', dir: 'à frente', dist: 8 });
+  const msg = alertSpeech(d, [d], 600);
+  assert.doesNotMatch(msg, /Atenção|Desvie/i);
+  assert.match(msg, /à distância/i);
+});
+
+test('alertSpeech urgente: aproximando rápido sem perder a orientação de desvio', async () => {
+  const { alertSpeech } = await load();
+  const d = det('car', 270, 60, 1, { nome: 'Carro', dir: 'à frente', dist: 3 });
+  const msg = alertSpeech(d, [d], 600, { urgent: true });
+  assert.match(msg, /muito perto/i);
+  assert.match(msg, /Aproximando rápido/i);
+  assert.match(msg, /Desvie para a esquerda/i);
+});
+
+test('alertSpeech sem objeto: string vazia', async () => {
+  const { alertSpeech } = await load();
+  assert.strictEqual(alertSpeech(null, [], 600), '');
+});

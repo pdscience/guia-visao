@@ -6,7 +6,8 @@ import { enrich as enrichFn, phrase as phraseFn, detectThreshold } from '../engi
 import { sameTarget, estimateTtc } from '../engine/tracking.js';
 import { analyzeBrightness } from '../engine/lighting.js';
 import { isGroundHazard } from '../engine/terrain.js';
-import { guidanceSpeech, alertsFor } from '../engine/guidance.js';
+import { alertsFor, corridor, alertSpeech } from '../engine/guidance.js';
+import { Safety } from '../engine/safety.js';
 import { fusePersonal as fusePersonalFn, MeuKNn, ObstDB } from './obstacles.js';
 import { raw } from './raw.js';
 
@@ -19,6 +20,7 @@ export function createVision(state, refs, speech){
   let lastDetTs = 0, lastSecSpoke = 0;
   let lastRaw = { n: 0, top: 'nada' };
   let knnBusy = false, knnLast = 0, lightLast = 0, lastInferTime = 170, groundLast = 0, frameNo = 0;
+  let inferFailures = 0;
   const KNN_GAP = 340, PERSONAL_TTL = 2000;
 
   function resize(){
@@ -172,12 +174,18 @@ export function createVision(state, refs, speech){
       const stable = state.stableCount>=1;
       if(!stable && key!==state.lastKey) return;
       const isNew = key!==state.lastKey;
-      const guide = guidanceSpeech(list, sw);
-      let msg = phrase(top);
-      if(urgent) msg += ' Aproximando rápido.';
-      else if(guide) msg += ' ' + guide;
+      const effList = (list || []).map(x => (x === top ? { ...x, risk } : x));
+      const sugg = corridor(effList, sw).suggestion;
+      const suggChanged = sugg !== state.lastSuggestion;
+      state.lastSuggestion = sugg;
+      // lado do desvio mudou (ex.: esquerda bloqueou): fala já, sem esperar repeat
+      const forceSay = suggChanged && sugg !== 'front' && now - state.lastSpoke > 800;
+      const msg = alertSpeech(top, list, sw, { urgent, risk });
 
-      if(risk===2){
+      if(forceSay){
+        state.lastSpoke = now; state.lastKey = key;
+        speech.speak(msg, true); (state.vibrate||(()=>{}))(risk===2 ? [170,90,170] : [90,60,90]);
+      } else if(risk===2){
         if((isNew && now-state.lastSpoke>800) || now-state.lastSpoke>5000){
           state.lastSpoke = now; state.lastKey = key;
           speech.speak(msg, true); (state.vibrate||(()=>{}))([170,90,170]);
@@ -199,13 +207,13 @@ export function createVision(state, refs, speech){
       const second = others[0] || (list||[]).slice(1).find(d=>Vigia.has(d.cls)) || (list||[])[1];
       if(second && now-lastSecSpoke>7000 && now-state.lastSpoke>2500){
         lastSecSpoke = now;
-        speech.speak(Vigia.has(second.cls) ? phrase(second) : `Atenção: ${phrase(second)}`);
+        speech.speak(alertSpeech(second, list, sw));
       }
     } else {
       state.lastTopBbox = null; state.lastTopCls = null; state.lastTopDist = null; state.lastTopTs = 0;
       const rawEmpty = (lastRaw||{n:0}).n===0;
       if(!state.lastFree && rawEmpty && now - lastDetTs > 7000){
-        state.lastFree = true; state.lastKey=''; state.stableKey=''; state.stableCount=0;
+        state.lastFree = true; state.lastKey=''; state.stableKey=''; state.stableCount=0; state.lastSuggestion='front';
         state.alert = state.alert || {};
         state.alert.title = 'Sem obstáculos reconhecidos';
         state.alert.sub = 'NENHUM OBSTÁCULO RECONHECIDO';
@@ -249,7 +257,7 @@ export function createVision(state, refs, speech){
       if(cam && cam.classList) cam.classList.remove('opacity-0');
       state.lastVideoTime = cam ? (cam.currentTime || 0) : 0;
       state.lastVideoTimeAt = performance.now();
-      state.noFrameSince = 0; state.noFrameWarned = false;
+      state.noFrameSince = 0; state.noFrameWarned = false; inferFailures = 0; state.lastSuggestion = 'front';
       try{
         const sc = Math.min(1, 640/(cam.videoWidth||1280));
         state.sw = Math.round(cam.videoWidth*sc); state.sh = Math.round(cam.videoHeight*sc);
@@ -352,6 +360,11 @@ export function createVision(state, refs, speech){
     }
     if(cam.currentTime !== state.lastVideoTime){ state.lastVideoTime = cam.currentTime; state.lastVideoTimeAt = now; }
     if(state.noFrameSince){ state.noFrameSince = 0; if(state.noFrameWarned){ state.noFrameWarned = false; setChip('DETECTANDO'); } }
+    // watchdog: imagem congelada (readyState ok, currentTime parado) — nunca seguir detectando sobre foto velha
+    const health = Safety.cameraHealth({ readyState: cam.readyState, videoWidth: cam.videoWidth, currentTime: cam.currentTime, lastTime: state.lastVideoTime, lastAt: state.lastVideoTimeAt, now });
+    if(health === 'stalled'){ onCameraLost('frame congelado'); return; }
+    // watchdog: nenhum frame processado ha mais de STALE_MS (inferencia morta fora do bloco de inferencia)
+    if(state.lastFrameTs && now - state.lastFrameTs > Safety.STALE_MS){ onInferenceLost('sem frame processado'); return; }
     // luminosidade: sugere lanterna em ambiente escuro (não liga sozinho)
     if(state.torchAuto !== false && (now - lightLast) > 2500){
       lightLast = now;
@@ -378,7 +391,13 @@ export function createVision(state, refs, speech){
       try{
         let src = cam, sw = cam.videoWidth, sh = cam.videoHeight;
         if(state.small && state.sctx && state.sw){ state.sctx.drawImage(cam, 0, 0, state.sw, state.sh); src = state.small; sw = state.sw; sh = state.sh; }
-        const preds = (await state.model.detect(src, 10, 0.20)).filter(p => LABELS[p.class] && p.score >= Math.min(0.20, detectThreshold(p.class)));
+        let inferTimer = null;
+        const rawPreds = await Promise.race([
+          state.model.detect(src, 10, 0.20),
+          new Promise((_, rej)=>{ inferTimer = setTimeout(()=>{ const e=new Error('timeout de inferencia'); e.name='InferTimeout'; rej(e); }, Safety.INFER_TIMEOUT_MS); })
+        ]).finally(()=>{ if(inferTimer) clearTimeout(inferTimer); });
+        inferFailures = 0; state.inferErr = null; state.inferErrLogged = false;
+        const preds = rawPreds.filter(p => LABELS[p.class] && p.score >= Math.min(0.20, detectThreshold(p.class)));
         let bt = null;
         for(const p of preds){ if(!bt || p.score>bt.score) bt = p; }
         lastRaw = { n:preds.length, top: bt ? (LABELS[bt.class]||bt.class)+' '+Math.round(bt.score*100)+'%' : 'nada' };
@@ -392,6 +411,11 @@ export function createVision(state, refs, speech){
       }catch(e){
         state.inferErr = (e && (e.message || e.name)) || String(e);
         if(!state.inferErrLogged){ state.inferErrLogged = true; logEvent('ERRO','inferência falhou: '+state.inferErr,'#FF4E3E'); }
+        state.inferBusy = false;
+        if(e && e.name === 'InferTimeout'){ onInferenceLost('timeout'); return; }
+        inferFailures++;
+        if(Safety.inferHealth(inferFailures) === 'failed'){ onInferenceLost('falhas repetidas'); return; }
+        setChip('ERRO IA · tentando de novo');
       }
       state.inferBusy=false;
     }
@@ -507,6 +531,19 @@ export function createVision(state, refs, speech){
     requestAnimationFrame(simTick);
   }
 
+  function onInferenceLost(reason){
+    if(typeof state.onInferenceLost === 'function' && state.onInferenceLost !== onInferenceLost){
+      state.onInferenceLost(reason);
+      return;
+    }
+    if(!state.running || state.mode !== 'live') return;
+    logEvent('ERRO','inferência perdida: '+reason+' ('+(state.inferErr||'-')+')','#FF4E3E');
+    (state.vibrate||(()=>{}))([250,120,250,120,450]);
+    speech.speak(Safety.inferenceLostSpeech(), true);
+    state.running = false; state.mode = 'idle';
+    setChip('ERRO IA');
+  }
+
   function onCameraLost(reason){
     // o controller faz o teardown completo (timers, wake lock, stream, fala)
     if(typeof state.onCameraLost === 'function' && state.onCameraLost !== onCameraLost){
@@ -524,7 +561,7 @@ export function createVision(state, refs, speech){
   // expose a few helpers used by controller
   return {
     resize, logEvent, setRisk, setChip, roundRect, coverTransform, drawOverlay,
-    enrich, phrase, processFrame, ensureModel, startLive, loopLive, onCameraLost,
+    enrich, phrase, processFrame, ensureModel, startLive, loopLive, onCameraLost, onInferenceLost,
     startSim, simTick, spawnSim, simScene, simPict, scheduleKnn,
     VW: ()=>VW, VH: ()=>VH,
   };
