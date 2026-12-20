@@ -210,6 +210,12 @@
             <h2 class="font-black text-lg tracking-tight flex items-center gap-2.5"><i data-lucide="mic" class="w-5 h-5 text-[#00FF41]"></i>Comandos de voz</h2>
             <button class="icon-btn" data-close aria-label="Fechar ajuda"><i data-lucide="x" class="w-5 h-5"></i></button>
           </div>
+          <div class="rounded-2xl border border-[#00FF41]/25 bg-[#00FF41]/5 p-4 mb-4">
+            <p class="flex items-center gap-2 font-extrabold text-[14px] text-white"><i data-lucide="download" class="w-4.5 h-4.5 text-[#00FF41]"></i>Instalar como aplicativo</p>
+            <p class="mt-1.5 text-[12.5px] leading-relaxed text-white/55">Abre em tela cheia pelo ícone na tela inicial, sem depender do navegador.</p>
+            <button id="btnInstallManual" @click="onInstallManual" aria-label="Instalar o Guia Visão como aplicativo" class="mt-3 h-11 px-5 rounded-xl bg-gradient-to-br from-[#39FF7A] to-[#00C93A] text-[#0b0e05] font-black text-[13px] active:scale-[.98] transition">Instalar app</button>
+            <p v-if="state.installManualIos" class="mt-3 text-[12.5px] leading-relaxed text-white/65">No iPhone: toque em <strong class="text-white/85">Compartilhar</strong> e depois em <strong class="text-white/85">Adicionar à Tela de Início</strong>.</p>
+          </div>
           <ul class="space-y-2.5 text-[14px]">
             <li class="flex items-center justify-between rounded-2xl border border-white/8 bg-white/4 px-4 py-3"><span>Iniciar a detecção</span><span class="font-mono text-[10px] tracking-[.12em] text-[#00FF41]">“GUIA VISÃO, INICIAR”</span></li>
             <li class="flex items-center justify-between rounded-2xl border border-white/8 bg-white/4 px-4 py-3"><span>Pausar a detecção</span><span class="font-mono text-[10px] tracking-[.12em] text-[#00FF41]">“GUIA VISÃO, PARAR”</span></li>
@@ -332,7 +338,7 @@ import { onMounted, ref, watch } from 'vue';
 import { createState } from './state/store.js';
 import { createController } from './core/controller.js';
 import { readPrefs, savePrefs } from './core/prefs.js';
-import { registerSW, setOfflineUI, initInstallPrompt, promptInstall, markInstallSeen } from './core/pwa.js';
+import { registerSW, setOfflineUI, initInstallPrompt, promptInstall, markInstallSeen, installOptionKind } from './core/pwa.js';
 import { PRESETS } from './core/obstacles.js';
 
 const appRef = ref(null);
@@ -343,6 +349,7 @@ const presets = PRESETS;
 
 const state = createState();
 state.installHint = null;
+state.installManualIos = false;
 
 let ctrl = null;
 let toastTimer = null;
@@ -364,6 +371,28 @@ async function onInstallClick(){
 function onInstallDismiss(){
   markInstallSeen(localStorage);
   state.installHint = null;
+}
+async function onInstallManual(){
+  const kind = installOptionKind();
+  if(kind === 'installed'){
+    state.toastFn?.('JÁ INSTALADO COMO APP');
+    ctrl?.speak('O Guia Visão já está instalado como aplicativo.', false);
+    return;
+  }
+  if(kind === 'prompt'){
+    const r = await promptInstall();
+    state.installHint = null;
+    ctrl?.speak(r.outcome === 'accepted' ? 'Guia Visão instalado. Da próxima vez, abra pelo ícone na tela inicial.' : 'Instalação não concluída. Você pode tentar de novo pelo menu do navegador.', false);
+    return;
+  }
+  markInstallSeen(localStorage);
+  if(kind === 'ios'){
+    state.installManualIos = true;
+    ctrl?.speak('Para instalar no iPhone: toque em Compartilhar e depois em Adicionar à Tela de Início.', false);
+    return;
+  }
+  ctrl?.speak('Abra o menu do navegador, nos três pontos, e toque em Instalar aplicativo ou Adicionar à tela inicial.', false);
+  state.toastFn?.('MENU DO NAVEGADOR → INSTALAR APP');
 }
 function onVoiceChange(e){ state.tts = e.target.checked; if(state.tts) ctrl?.speak('Voz ativada.'); save(); }
 function onAutoVoiceChange(e){

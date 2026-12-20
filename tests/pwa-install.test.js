@@ -58,3 +58,24 @@ test('storage que lança exceção não quebra installSeen/markInstallSeen', asy
   P.markInstallSeen(bad); // não deve lançar
   assert.strictEqual(P.installHintKind({ storage: bad, nav: navAndroid, win: winBrowser, hasPrompt: true }), 'prompt');
 });
+
+test('installOptionKind: caminho manual ignora o já-visto, mas respeita instalado/prompt/ios', async () => {
+  const P = await loadPwa();
+  assert.strictEqual(typeof P.installOptionKind, 'function');
+  const seen = fakeStorage({ 'guia-visao-install-seen': '1' });
+  // dispensou o convite: botão manual continua disponível conforme a plataforma
+  assert.strictEqual(P.installOptionKind({ storage: seen, nav: navAndroid, win: winBrowser, hasPrompt: true }), 'prompt');
+  assert.strictEqual(P.installOptionKind({ storage: seen, nav: navIphone, win: winBrowser, hasPrompt: false }), 'ios');
+  assert.strictEqual(P.installOptionKind({ storage: seen, nav: navAndroid, win: winBrowser, hasPrompt: false }), 'manual');
+  // já instalado: nada a instalar
+  assert.strictEqual(P.installOptionKind({ storage: seen, nav: navAndroid, win: winStandalone, hasPrompt: true }), 'installed');
+});
+
+test('hasDeferredInstallPrompt reflete captura e consumo do prompt', async () => {
+  const P = await loadPwa();
+  assert.strictEqual(typeof P.hasDeferredInstallPrompt, 'function');
+  P.captureInstallPrompt({ preventDefault(){}, prompt: async () => {}, userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+  assert.strictEqual(P.hasDeferredInstallPrompt(), true);
+  await P.promptInstall();
+  assert.strictEqual(P.hasDeferredInstallPrompt(), false);
+});

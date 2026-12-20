@@ -88,6 +88,22 @@ export function installHintKind(opts = {}){
   return null;
 }
 
+export function hasDeferredInstallPrompt(){
+  return !!deferredInstallPrompt;
+}
+
+// Caminho manual (botão permanente na Ajuda): ignora o "já visto" do convite
+// de primeira abertura. 'installed' | 'prompt' | 'ios' | 'manual'
+export function installOptionKind(opts = {}){
+  const nav = opts.nav === undefined ? defaultNav() : opts.nav;
+  const win = opts.win === undefined ? defaultWin() : opts.win;
+  if(isStandalone(nav, win)) return 'installed';
+  const hasPrompt = opts.hasPrompt === undefined ? !!deferredInstallPrompt : !!opts.hasPrompt;
+  if(hasPrompt) return 'prompt';
+  if(isiOS(nav)) return 'ios';
+  return 'manual';
+}
+
 export function initInstallPrompt(onChange){
   const notify = (kind) => { try{ if(onChange) onChange(kind); }catch(e){} };
   try{
