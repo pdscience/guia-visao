@@ -125,3 +125,17 @@ test('alertSpeech sem objeto: string vazia', async () => {
   const { alertSpeech } = await load();
   assert.strictEqual(alertSpeech(null, [], 600), '');
 });
+
+test('inPath: só objeto que cruza o centro da imagem está no caminho', async () => {
+  const { inPath, pathObjects } = await load();
+  assert.strictEqual(typeof inPath, 'function');
+  // sw=600 → centro é [200, 400]
+  assert.strictEqual(inPath(det('car', 270, 60, 2), 600), true);   // centro
+  assert.strictEqual(inPath(det('car', 10, 60, 2), 600), false);   // só esquerda
+  assert.strictEqual(inPath(det('car', 530, 60, 2), 600), false);  // só direita
+  assert.strictEqual(inPath(det('car', 180, 60, 2), 600), true);   // encosta no centro pela esquerda
+  assert.strictEqual(inPath(det('car', 380, 60, 2), 600), true);   // encosta no centro pela direita
+  assert.strictEqual(inPath(det('car', 150, 40, 2), 600), false);  // termina antes do centro (190 < 200)
+  const list = [det('car', 10, 60, 2), det('person', 270, 60, 1), det('dog', 530, 60, 2)];
+  assert.deepStrictEqual(pathObjects(list, 600).map(d => d.cls), ['person']);
+});

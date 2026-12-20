@@ -6,7 +6,7 @@ import { enrich as enrichFn, phrase as phraseFn, detectThreshold } from '../engi
 import { sameTarget, estimateTtc } from '../engine/tracking.js';
 import { analyzeBrightness } from '../engine/lighting.js';
 import { isGroundHazard } from '../engine/terrain.js';
-import { alertsFor, corridor, alertSpeech } from '../engine/guidance.js';
+import { alertsFor, corridor, alertSpeech, pathObjects } from '../engine/guidance.js';
 import { Safety } from '../engine/safety.js';
 import { fusePersonal as fusePersonalFn, MeuKNn, ObstDB } from './obstacles.js';
 import { raw } from './raw.js';
@@ -128,7 +128,9 @@ export function createVision(state, refs, speech){
     drawOverlay(list, sw, sh);
     state.detCount = (state.detCount||0) + (list||[]).length;
     const now = performance.now();
-    const top = (list && list[0]) || null;
+    // fala só dos objetos no caminho (terço central); laterais ficam só no desenho
+    const pathList = pathObjects(list, sw);
+    const top = pathList[0] || null;
     const isPri = top && Vigia.has(top.cls);
 
     // TTC: objeto se aproximando rápido vira risco 2 mesmo com caixa pequena
@@ -203,8 +205,8 @@ export function createVision(state, refs, speech){
           if(isPri) (state.vibrate||(()=>{}))(70);
         } else if(isPri && isNew){ (state.vibrate||(()=>{}))(70); }
       }
-      const others = alertsFor((list||[]).filter(d => d !== top), 1);
-      const second = others[0] || (list||[]).slice(1).find(d=>Vigia.has(d.cls)) || (list||[])[1];
+      const others = alertsFor(pathList.filter(d => d !== top), 1);
+      const second = others[0] || pathList.slice(1).find(d=>Vigia.has(d.cls)) || pathList[1];
       if(second && now-lastSecSpoke>7000 && now-state.lastSpoke>2500){
         lastSecSpoke = now;
         speech.speak(alertSpeech(second, list, sw));
@@ -212,7 +214,17 @@ export function createVision(state, refs, speech){
     } else {
       state.lastTopBbox = null; state.lastTopCls = null; state.lastTopDist = null; state.lastTopTs = 0;
       const rawEmpty = (lastRaw||{n:0}).n===0;
-      if(!state.lastFree && rawEmpty && now - lastDetTs > 7000){
+      if(list && list.length && !rawEmpty){
+        // só laterais: cartão discreto, sem leitura em voz
+        state.alert = state.alert || {};
+        state.alert.title = 'Objetos fora do caminho';
+        state.alert.sub = 'SOMENTE NAS LATERAIS';
+        state.alert.tag = 'LATERAL';
+        state.alert.aria = 'Nenhum objeto reconhecido no caminho à frente.';
+        state.alert.outline = '';
+        state.alert.dim = true;
+        state.alert.icon = 'ok';
+      } else if(!state.lastFree && rawEmpty && now - lastDetTs > 7000){
         state.lastFree = true; state.lastKey=''; state.stableKey=''; state.stableCount=0; state.lastSuggestion='front';
         state.alert = state.alert || {};
         state.alert.title = 'Sem obstáculos reconhecidos';

@@ -6,6 +6,20 @@ function overlapsThird(box, x0, x1){
   return right > x0 && left < x1;
 }
 
+// Está no caminho? O objeto cruza o terço central da imagem (por onde a
+// pessoa anda). Objeto só lateral não é lido em voz — não vai ser esbarrado
+// seguindo em frente, e falar tudo só confunde.
+export function inPath(d, sw){
+  const w = Number(sw) || 0;
+  if(!w || !d || !Array.isArray(d.bbox) || d.bbox.length < 3) return false;
+  const left = d.bbox[0], right = d.bbox[0] + d.bbox[2];
+  return right > w / 3 && left < (2 * w) / 3;
+}
+
+export function pathObjects(dets, sw){
+  return (dets || []).filter(d => inPath(d, sw));
+}
+
 // Considera só obstáculos com risco >= 1. Divide a imagem em três faixas e
 // informa se a frente (centro) está livre e para que lado desviar.
 export function corridor(dets, sw){

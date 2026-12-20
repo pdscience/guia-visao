@@ -515,3 +515,22 @@ test('sugestão de desvio mudou: fala na hora, sem esperar o repeat', async () =
   await h.stepRaf();
   assert.ok(h.speeches.slice(speechesBefore).some(s => /Desvie para a direita/i.test(s)), h.speeches.join(' | '));
 });
+
+test('leitura só do caminho: objeto lateral não é falado; objeto à frente é', async () => {
+  const env = await setupEnv();
+  let fakeNow = 500000;
+  globalThis.performance.now = () => fakeNow;
+  let current = [{ class: 'car', score: 0.9, bbox: [10, 80, 150, 320] }]; // só esquerda, risco alto
+  const state = liveTestState({ model: { detect: async () => current } });
+  const h = await startLiveHarness(env, state);
+  await h.stepRaf();
+  fakeNow += 300;
+  await h.stepRaf();
+  assert.ok(!h.speeches.some(s => /Carro/i.test(s)), 'lateral não deveria ser falado: ' + h.speeches.join(' | '));
+  assert.strictEqual(state.running, true);
+  // objeto entra no centro/caminho: agora sim, fala com atenção e desvio
+  current = [{ class: 'car', score: 0.9, bbox: [250, 80, 150, 320] }];
+  fakeNow += 300;
+  await h.stepRaf();
+  assert.ok(h.speeches.some(s => /Atenção\. Carro à frente/i.test(s)), h.speeches.join(' | '));
+});
